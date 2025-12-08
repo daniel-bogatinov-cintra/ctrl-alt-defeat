@@ -24,6 +24,7 @@ import RetroTimer from '@/components/RetroTimer';
 import { motion } from 'framer-motion';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
+import Pusher from 'pusher-js';
 
 const fetcher = (url: string) => fetch(url).then(res => res.json());
 
@@ -32,7 +33,24 @@ export default function RetroPage() {
     const router = useRouter();
     const shareId = params?.shareId as string;
 
-    const { data: retro, mutate, error } = useSWR(shareId ? `/api/retros/${shareId}` : null, fetcher, { refreshInterval: 2000 });
+    const { data: retro, mutate, error } = useSWR(shareId ? `/api/retros/${shareId}` : null, fetcher);
+
+    useEffect(() => {
+        if (!shareId) return;
+
+        const pusher = new Pusher(process.env.NEXT_PUBLIC_PUSHER_KEY!, {
+            cluster: process.env.NEXT_PUBLIC_PUSHER_CLUSTER!,
+        });
+
+        const channel = pusher.subscribe(`retro-${shareId}`);
+        channel.bind('retro-update', () => {
+            mutate();
+        });
+
+        return () => {
+            pusher.unsubscribe(`retro-${shareId}`);
+        };
+    }, [shareId, mutate]);
 
     // Local storage for participants map: { [retroId]: Participant }
     const [participantsMap, setParticipantsMap] = useLocalStorage<Record<string, Participant>>('meme_retro_participants', {});
@@ -345,13 +363,21 @@ export default function RetroPage() {
 
             {/* Board */}
             <Box data-board-container sx={{ flexGrow: 1, overflowX: 'auto', overflowY: 'hidden', p: 3 }}>
-                <Stack direction="row" spacing={3} sx={{ height: '100%', minWidth: 'min-content' }}>
+                <Stack
+                    direction="row"
+                    spacing={3}
+                    sx={{
+                        height: '100%',
+                        minWidth: { xs: 'max-content', md: '100%' } // Allow scroll on mobile, full width on desktop
+                    }}
+                >
                     {retro.lanes?.map((lane: Lane) => (
                         <Box
                             key={lane.id}
                             sx={{
-                                width: 320,
-                                minWidth: 320,
+                                flex: '1 1 300px',
+                                minWidth: { xs: '85vw', md: 300 },
+                                maxWidth: { xs: '100%', md: 'none' },
                                 display: 'flex',
                                 flexDirection: 'column',
                                 bgcolor: 'rgba(255,255,255,0.02)',
@@ -688,11 +714,17 @@ export default function RetroPage() {
                 fullWidth
                 PaperProps={{
                     sx: {
-                        borderRadius: 3,
+                        borderRadius: { xs: 0, md: 3 },
                         bgcolor: 'background.paper',
                         backgroundImage: 'none',
                         border: '1px solid rgba(255,255,255,0.1)',
-                        m: 2
+                        m: { xs: 0, md: 2 },
+                        height: { xs: '100%', md: '90vh' },
+                        maxHeight: { xs: '100%', md: '90vh' },
+                        width: { xs: '100%', md: 'auto' }, // Full width on mobile
+                        display: 'flex',
+                        flexDirection: 'column',
+                        overflow: 'hidden'
                     }
                 }}
             >
@@ -703,26 +735,13 @@ export default function RetroPage() {
                     return (
                         <>
                             <DialogContent sx={{
-                                p: 3,
-                                position: 'relative',
+                                p: 0,
                                 display: 'flex',
                                 justifyContent: 'center',
                                 alignItems: 'center',
-                                minHeight: 400,
-                                '&::-webkit-scrollbar': {
-                                    width: '8px',
-                                },
-                                '&::-webkit-scrollbar-track': {
-                                    background: 'rgba(255,255,255,0.05)',
-                                    borderRadius: '4px',
-                                },
-                                '&::-webkit-scrollbar-thumb': {
-                                    background: 'rgba(139, 92, 246, 0.3)',
-                                    borderRadius: '4px',
-                                    '&:hover': {
-                                        background: 'rgba(139, 92, 246, 0.5)',
-                                    }
-                                }
+                                flex: 1,
+                                minHeight: 0,
+                                overflow: 'hidden'
                             }}>
                                 {liveMeme.generatedImageUrl ? (
                                     <Box
@@ -731,9 +750,7 @@ export default function RetroPage() {
                                         alt="Meme"
                                         sx={{
                                             width: '100%',
-                                            height: 'auto',
-                                            maxHeight: '75vh',
-                                            maxWidth: '100%',
+                                            height: '100%',
                                             objectFit: 'contain',
                                             bgcolor: '#000',
                                             borderRadius: 2
@@ -742,14 +759,15 @@ export default function RetroPage() {
                                 ) : (
                                     <Box sx={{
                                         width: '100%',
-                                        minHeight: 400,
+                                        height: '100%',
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
                                         p: 6,
                                         bgcolor: '#fef3c7',
                                         color: '#4b5563',
-                                        borderRadius: 2
+                                        borderRadius: 2,
+                                        overflowY: 'auto'
                                     }}>
                                         <Typography
                                             variant="h3"
@@ -767,7 +785,17 @@ export default function RetroPage() {
                                     </Box>
                                 )}
                             </DialogContent>
-                            <DialogActions sx={{ p: 3, pt: 2, bgcolor: 'rgba(255,255,255,0.02)', borderTop: '1px solid rgba(255,255,255,0.05)', flexDirection: 'column', alignItems: 'stretch' }}>
+                            <DialogActions sx={{
+                                p: 3,
+                                pt: 2,
+                                bgcolor: 'rgba(255,255,255,0.02)',
+                                borderTop: '1px solid rgba(255,255,255,0.05)',
+                                flexDirection: 'column',
+                                alignItems: 'stretch',
+                                flexShrink: 0,
+                                maxHeight: '30vh', // Reduced to leave more room for image
+                                overflowY: 'auto'
+                            }}>
                                 {liveMeme.description && (
                                     <Box sx={{ mb: 2, p: 2, bgcolor: 'rgba(139, 92, 246, 0.1)', borderRadius: 2, border: '1px solid rgba(139, 92, 246, 0.3)' }}>
                                         <Typography variant="caption" sx={{ color: 'primary.main', fontWeight: 'bold', textTransform: 'uppercase', mb: 0.5, display: 'block' }}>
@@ -968,12 +996,17 @@ export default function RetroPage() {
                 fullWidth
                 PaperProps={{
                     sx: {
-                        borderRadius: 3,
+                        borderRadius: { xs: 0, md: 3 },
                         bgcolor: 'background.paper',
                         backgroundImage: 'none',
                         border: '1px solid rgba(255,255,255,0.1)',
-                        m: 1,
-                        maxHeight: '95vh'
+                        m: { xs: 0, md: 2 },
+                        height: { xs: '100%', md: '90vh' },
+                        maxHeight: { xs: '100%', md: '90vh' },
+                        width: { xs: '100%', md: 'auto' },
+                        display: 'flex',
+                        flexDirection: 'column',
+                        overflow: 'hidden'
                     }
                 }}
             >
@@ -993,111 +1026,121 @@ export default function RetroPage() {
                                 🔥 No going back now! 🔥
                             </DialogTitle>
                             <DialogContent sx={{
-                                p: 3,
-                                position: 'relative',
+                                p: 0,
                                 display: 'flex',
                                 flexDirection: 'column',
                                 alignItems: 'center',
-                                minHeight: 400,
-                                '&::-webkit-scrollbar': {
-                                    width: '8px',
-                                },
-                                '&::-webkit-scrollbar-track': {
-                                    background: 'rgba(255,255,255,0.05)',
-                                    borderRadius: '4px',
-                                },
-                                '&::-webkit-scrollbar-thumb': {
-                                    background: 'rgba(139, 92, 246, 0.3)',
-                                    borderRadius: '4px',
-                                    '&:hover': {
-                                        background: 'rgba(139, 92, 246, 0.5)',
-                                    }
-                                }
+                                flex: 1,
+                                minHeight: 0,
+                                overflow: 'hidden'
                             }}>
-                                <Typography variant="body2" color="text.secondary" sx={{ mb: 2, textAlign: 'center' }}>
-                                    Meme {focusMemeIndex + 1} of {sortedMemesByVotes.length} • {totalVotes} vote{totalVotes !== 1 ? 's' : ''}
-                                </Typography>
+                                <Box sx={{ p: 2, pb: 0, textAlign: 'center', flexShrink: 0 }}>
+                                    <Typography variant="body2" color="text.secondary">
+                                        Meme {focusMemeIndex + 1} of {sortedMemesByVotes.length} • {totalVotes} vote{totalVotes !== 1 ? 's' : ''}
+                                    </Typography>
+                                </Box>
 
-                                {currentMeme.generatedImageUrl ? (
-                                    <Box
-                                        component="img"
-                                        src={currentMeme.generatedImageUrl}
-                                        alt="Meme"
-                                        sx={{
-                                            width: '100%',
-                                            height: 'auto',
-                                            maxHeight: '70vh',
-                                            maxWidth: '100%',
-                                            objectFit: 'contain',
-                                            bgcolor: '#000',
-                                            borderRadius: 2
-                                        }}
-                                    />
-                                ) : (
-                                    <Box sx={{
-                                        width: '100%',
-                                        minHeight: 300,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        p: 4,
-                                        bgcolor: '#fef3c7',
-                                        color: '#4b5563',
-                                        borderRadius: 2
-                                    }}>
-                                        <Typography
-                                            variant="h4"
+                                {/* Image Container - Flexible */}
+                                <Box sx={{
+                                    flex: 1,
+                                    minHeight: 0,
+                                    width: '100%',
+                                    p: 1,
+                                    display: 'flex',
+                                    justifyContent: 'center',
+                                    alignItems: 'center',
+                                    overflow: 'hidden'
+                                }}>
+                                    {currentMeme.generatedImageUrl ? (
+                                        <Box
+                                            component="img"
+                                            src={currentMeme.generatedImageUrl}
+                                            alt="Meme"
                                             sx={{
-                                                fontFamily: '"Comic Sans MS", "Chalkboard SE", sans-serif',
-                                                lineHeight: 1.4,
-                                                wordBreak: 'break-word',
-                                                fontStyle: 'italic',
-                                                textAlign: 'center',
-                                                maxWidth: '90%'
+                                                width: '100%',
+                                                height: '100%',
+                                                objectFit: 'contain',
+                                                bgcolor: '#000',
+                                                borderRadius: 2
                                             }}
-                                        >
-                                            "{currentMeme.textContent}"
-                                        </Typography>
-                                    </Box>
-                                )}
-
-                                {currentMeme.description && (
-                                    <Box sx={{ mt: 3, p: 2, bgcolor: 'rgba(139, 92, 246, 0.1)', borderRadius: 2, border: '1px solid rgba(139, 92, 246, 0.3)', width: '100%' }}>
-                                        <Typography variant="caption" sx={{ color: 'primary.main', fontWeight: 'bold', textTransform: 'uppercase', mb: 0.5, display: 'block' }}>
-                                            Description
-                                        </Typography>
-                                        <Typography variant="body2" sx={{ color: 'text.secondary', fontStyle: 'italic' }}>
-                                            {currentMeme.description}
-                                        </Typography>
-                                    </Box>
-                                )}
-
-                                {/* Vote Display */}
-                                <Box sx={{ mt: 3, display: 'flex', gap: 1.5, flexWrap: 'wrap', justifyContent: 'center', width: '100%' }}>
-                                    {['👀', '😡', '😕'].map(emoji => {
-                                        const count = reactions[emoji] || 0;
-                                        return (
-                                            <Box
-                                                key={emoji}
+                                        />
+                                    ) : (
+                                        <Box sx={{
+                                            width: '100%',
+                                            height: '100%',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            p: 4,
+                                            bgcolor: '#fef3c7',
+                                            color: '#4b5563',
+                                            borderRadius: 2,
+                                            overflowY: 'auto'
+                                        }}>
+                                            <Typography
+                                                variant="h4"
                                                 sx={{
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    gap: 0.75,
-                                                    px: 2,
-                                                    py: 1,
-                                                    borderRadius: 2,
-                                                    bgcolor: count > 0 ? 'rgba(139, 92, 246, 0.2)' : 'rgba(255,255,255,0.05)',
-                                                    border: '1px solid',
-                                                    borderColor: count > 0 ? 'primary.main' : 'rgba(255,255,255,0.1)',
+                                                    fontFamily: '"Comic Sans MS", "Chalkboard SE", sans-serif',
+                                                    lineHeight: 1.4,
+                                                    wordBreak: 'break-word',
+                                                    fontStyle: 'italic',
+                                                    textAlign: 'center',
+                                                    maxWidth: '90%'
                                                 }}
                                             >
-                                                <Typography sx={{ fontSize: '1.5rem' }}>{emoji}</Typography>
-                                                <Typography variant="h6" fontWeight="bold" color={count > 0 ? 'primary.main' : 'text.secondary'}>
-                                                    {count}
-                                                </Typography>
-                                            </Box>
-                                        );
-                                    })}
+                                                "{currentMeme.textContent}"
+                                            </Typography>
+                                        </Box>
+                                    )}
+                                </Box>
+
+                                {/* Footer Container - Fixed/Scrollable if needed */}
+                                <Box sx={{
+                                    width: '100%',
+                                    flexShrink: 0,
+                                    maxHeight: '35vh',
+                                    overflowY: 'auto',
+                                    px: 3,
+                                    pb: 2
+                                }}>
+                                    {currentMeme.description && (
+                                        <Box sx={{ mb: 2, p: 2, bgcolor: 'rgba(139, 92, 246, 0.1)', borderRadius: 2, border: '1px solid rgba(139, 92, 246, 0.3)', width: '100%' }}>
+                                            <Typography variant="caption" sx={{ color: 'primary.main', fontWeight: 'bold', textTransform: 'uppercase', mb: 0.5, display: 'block' }}>
+                                                Description
+                                            </Typography>
+                                            <Typography variant="body2" sx={{ color: 'text.secondary', fontStyle: 'italic' }}>
+                                                {currentMeme.description}
+                                            </Typography>
+                                        </Box>
+                                    )}
+
+                                    {/* Vote Display */}
+                                    <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', justifyContent: 'center', width: '100%' }}>
+                                        {['👀', '😡', '😕'].map(emoji => {
+                                            const count = reactions[emoji] || 0;
+                                            return (
+                                                <Box
+                                                    key={emoji}
+                                                    sx={{
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        gap: 0.75,
+                                                        px: 2,
+                                                        py: 1,
+                                                        borderRadius: 2,
+                                                        bgcolor: count > 0 ? 'rgba(139, 92, 246, 0.2)' : 'rgba(255,255,255,0.05)',
+                                                        border: '1px solid',
+                                                        borderColor: count > 0 ? 'primary.main' : 'rgba(255,255,255,0.1)',
+                                                    }}
+                                                >
+                                                    <Typography sx={{ fontSize: '1.5rem' }}>{emoji}</Typography>
+                                                    <Typography variant="h6" fontWeight="bold" color={count > 0 ? 'primary.main' : 'text.secondary'}>
+                                                        {count}
+                                                    </Typography>
+                                                </Box>
+                                            );
+                                        })}
+                                    </Box>
                                 </Box>
                             </DialogContent>
                             <DialogActions sx={{ p: 3, pt: 2, justifyContent: 'space-between', bgcolor: 'rgba(255,255,255,0.02)', borderTop: '1px solid rgba(255,255,255,0.05)' }}>

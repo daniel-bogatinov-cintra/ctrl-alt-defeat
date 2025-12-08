@@ -119,20 +119,23 @@ export default function MemeCard({ meme, onReact, onDelete, onClick }: Props) {
                             whileTap={{ scale: 0.9 }}
                             sx={{
                                 cursor: 'pointer',
-                                border: 'none',
                                 outline: 'none',
-                                px: 1, py: 0.5,
-                                borderRadius: 4,
+                                px: 1.5, py: 0.75,
+                                borderRadius: 2,
                                 bgcolor: reactions[emoji] ? 'rgba(139, 92, 246, 0.2)' : 'rgba(255,255,255,0.05)',
                                 color: reactions[emoji] ? '#d8b4fe' : 'text.secondary',
+                                border: '1px solid',
+                                borderColor: reactions[emoji] ? 'primary.main' : 'rgba(255,255,255,0.1)',
                                 display: 'flex', alignItems: 'center', gap: 0.5,
                                 fontSize: '0.85rem',
                                 transition: 'all 0.2s',
-                                '&:hover': { bgcolor: 'rgba(139, 92, 246, 0.3)' }
+                                '&:hover': {
+                                    bgcolor: reactions[emoji] ? 'rgba(139, 92, 246, 0.3)' : 'rgba(255,255,255,0.1)'
+                                }
                             }}
                         >
                             <span>{emoji}</span>
-                            {reactions[emoji] > 0 && <span style={{ fontWeight: 600 }}>{reactions[emoji]}</span>}
+                            <span style={{ fontWeight: 600 }}>{reactions[emoji] || 0}</span>
                         </Box>
                     ))}
                 </Stack>
