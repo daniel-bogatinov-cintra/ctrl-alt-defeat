@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { pusherServer } from '@/lib/pusher';
 
 export async function POST(
     request: Request,
@@ -28,6 +29,12 @@ export async function POST(
                 displayName,
                 avatarColor: avatarColor || '#' + (Math.random() * 0xFFFFFF << 0).toString(16) // Random color if null
             }
+        });
+
+        // Trigger Pusher event
+        await pusherServer.trigger(`retro-${retro.shareId}`, 'retro-update', {
+            type: 'participant-added',
+            participant
         });
 
         return NextResponse.json(participant);

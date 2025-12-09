@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { pusherServer } from '@/lib/pusher';
 
 export async function POST(
     request: Request,
@@ -50,6 +51,13 @@ export async function POST(
         const updated = await prisma.memeEntry.update({
             where: { id },
             data: { reactions: JSON.stringify(reactionsMap) }
+        });
+
+        // Trigger Pusher event
+        await pusherServer.trigger(`retro-${meme.retro.shareId}`, 'retro-update', {
+            type: 'reaction-added',
+            memeId: id,
+            reaction
         });
 
         return NextResponse.json(updated);

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { MemegenClient } from '@/lib/memegen';
+import { pusherServer } from '@/lib/pusher';
 
 export async function POST(
     request: Request,
@@ -50,6 +51,12 @@ export async function POST(
             include: {
                 participant: true // Return with participant for immediate UI update
             }
+        });
+
+        // Trigger Pusher event
+        await pusherServer.trigger(`retro-${retro.shareId}`, 'retro-update', {
+            type: 'meme-added',
+            meme
         });
 
         return NextResponse.json(meme);

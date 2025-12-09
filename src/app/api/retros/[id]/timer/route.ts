@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { pusherServer } from '@/lib/pusher';
 
 export async function POST(
     request: Request,
@@ -30,6 +31,12 @@ export async function POST(
         const updated = await prisma.retro.update({
             where: { id: retro.id },
             data: { timerExpiresAt }
+        });
+
+        // Trigger Pusher event
+        await pusherServer.trigger(`retro-${retro.shareId}`, 'retro-update', {
+            type: 'timer-update',
+            timerExpiresAt
         });
 
         return NextResponse.json(updated);
