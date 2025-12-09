@@ -16,7 +16,7 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DownloadIcon from '@mui/icons-material/Download';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
-import { Lane, MemeEntry, Participant } from '@/types';
+import { Lane, MemeEntry, Participant, Retro } from '@/types';
 import MemeCard from '@/components/MemeCard';
 import MemeCreator from '@/components/MemeCreator';
 import ParticipantDialog from '@/components/ParticipantDialog';
@@ -33,7 +33,7 @@ export default function RetroPage() {
     const router = useRouter();
     const shareId = params?.shareId as string;
 
-    const { data: retro, mutate, error } = useSWR(shareId ? `/api/retros/${shareId}` : null, fetcher);
+    const { data: retro, mutate, error } = useSWR<Retro>(shareId ? `/api/retros/${shareId}` : null, fetcher);
 
     useEffect(() => {
         if (!shareId) return;
