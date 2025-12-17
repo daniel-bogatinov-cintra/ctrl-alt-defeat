@@ -13,13 +13,14 @@ model Retro {
   title     String
   teamName  String?
   createdAt DateTime @default(now())
-  status                 String   @default("active")
+  status                 String   @default("active") // "active", "feedback", "ended"
   maxVotesPerParticipant Int      @default(3)
   timerExpiresAt         DateTime?  // For discussion timer
 
   participants Participant[]
   memes        MemeEntry[]
   lanes        Lane[]
+  feedbacks     RetroFeedback[]
 }
 
 model Lane {
@@ -41,6 +42,7 @@ model Participant {
   createdAt   DateTime @default(now())
   memes       MemeEntry[]
   reactions   Reaction[]
+  feedback    RetroFeedback?
 }
 
 model MemeTemplate {
@@ -85,4 +87,14 @@ model Reaction {
   createdAt     DateTime    @default(now())
 
   // Allow multiple votes on the same meme - only total vote limit across all memes matters
+}
+
+model RetroFeedback {
+  id            String      @id @default(uuid())
+  retroId       String
+  retro         Retro       @relation(fields: [retroId], references: [id], onDelete: Cascade)
+  participantId String      @unique
+  participant   Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  outrageScore  Int         // 1-3 scale
+  createdAt     DateTime    @default(now())
 }

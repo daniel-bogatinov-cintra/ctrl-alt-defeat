@@ -23,9 +23,11 @@ export async function GET(
                     include: {
                         _count: {
                             select: { reactions: true }
-                        }
+                        },
+                        feedback: true
                     }
                 },
+                feedbacks: true,
                 memes: {
                     include: {
                         participant: true,
@@ -37,6 +39,11 @@ export async function GET(
 
         if (!retro) {
             return NextResponse.json({ error: 'Retro not found' }, { status: 404 });
+        }
+
+        // Ensure lanes array exists (should always be included, but safety check)
+        if (!retro.lanes) {
+            retro.lanes = [];
         }
 
         // Standard lanes that should exist (matching POST endpoint)
@@ -56,42 +63,62 @@ export async function GET(
 
         if (missingLanes.length > 0) {
             // Add missing lanes only if they don't exist at that order position
-            await prisma.lane.createMany({
-                data: missingLanes.map(lane => ({
-                    retroId: retro.id,
-                    title: lane.title,
-                    order: lane.order,
-                    type: lane.type
-                }))
-            });
+            try {
+                await prisma.lane.createMany({
+                    data: missingLanes.map(lane => ({
+                        retroId: retro.id,
+                        title: lane.title,
+                        order: lane.order,
+                        type: lane.type
+                    }))
+                });
 
-            // Refetch retro with updated lanes
-            const updatedRetro = await prisma.retro.findFirst({
-                where: { id: retro.id },
-                include: {
-                    lanes: {
-                        orderBy: { order: 'asc' }
-                    },
-                    participants: {
-                        include: {
-                            _count: {
-                                select: { reactions: true }
-                            }
-                        }
-                    },
-                    memes: {
-                        include: {
-                            participant: true,
-                            reactionsList: true
+                // Refetch retro with updated lanes
+                const updatedRetro = await prisma.retro.findFirst({
+                    where: { id: retro.id },
+                    include: {
+                        lanes: {
+                            orderBy: { order: 'asc' }
                         },
+                        participants: {
+                            include: {
+                                _count: {
+                                    select: { reactions: true }
+                                },
+                                feedback: true
+                            }
+                        },
+                        memes: {
+                            include: {
+                                participant: true,
+                                reactionsList: true
+                            },
+                        },
+                        feedbacks: true
                     }
-                }
-            });
+                });
 
-            return NextResponse.json(updatedRetro);
+                // Return updated retro if found, otherwise return original
+                if (updatedRetro) {
+                    return NextResponse.json({
+                        ...updatedRetro,
+                        lanes: Array.isArray(updatedRetro.lanes) ? updatedRetro.lanes : []
+                    });
+                }
+            } catch (error) {
+                // If lane creation fails, log error but continue with original retro
+                console.error('Failed to create missing lanes:', error);
+            }
         }
 
-        return NextResponse.json(retro);
+        // Ensure lanes array is always present in response
+        // IMPORTANT: Always return the lanes array from the query result, even if empty
+        const response = {
+            ...retro,
+            lanes: Array.isArray(retro.lanes) ? retro.lanes : []
+        };
+
+        return NextResponse.json(response);
     } catch (error) {
         console.error(error);
         return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });

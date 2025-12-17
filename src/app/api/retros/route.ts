@@ -52,10 +52,34 @@ export async function POST(request: Request) {
                         { title: 'Stuff we pinky swore on', order: 4, type: 'action' },
                     ]
                 }
+            },
+            include: {
+                lanes: {
+                    orderBy: { order: 'asc' }
+                },
+                participants: {
+                    include: {
+                        _count: {
+                            select: { reactions: true }
+                        }
+                    }
+                },
+                memes: {
+                    include: {
+                        participant: true,
+                        reactionsList: true
+                    }
+                }
             }
         });
 
-        return NextResponse.json(retro);
+        // Ensure lanes array is always present in response
+        const response = {
+            ...retro,
+            lanes: retro.lanes || []
+        };
+
+        return NextResponse.json(response);
     } catch (error) {
         console.error(error);
         return NextResponse.json({ error: 'Failed to create retro' }, { status: 500 });

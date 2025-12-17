@@ -9,6 +9,15 @@ export interface Participant {
     displayName: string;
     avatarColor: string;
     _count?: { reactions: number };
+    feedback?: RetroFeedback;
+}
+
+export interface RetroFeedback {
+    id: string;
+    retroId: string;
+    participantId: string;
+    outrageScore: number;
+    createdAt: string;
 }
 
 export interface Retro {
@@ -16,11 +25,13 @@ export interface Retro {
     shareId: string;
     title: string;
     teamName?: string;
+    status: string; // "active", "feedback", "ended"
     maxVotesPerParticipant: number;
     timerExpiresAt?: string; // ISO date string
     lanes: Lane[];
     memes: MemeEntry[];
     participants: Participant[];
+    feedbacks?: RetroFeedback[];
 }
 
 export interface MemeEntry {
