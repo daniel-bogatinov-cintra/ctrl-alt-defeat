@@ -53,6 +53,10 @@ export default function RetroPage() {
         channel.bind('retro-update', () => {
             mutate();
         });
+        channel.bind('lane-updated', (data: { laneId: string; title: string }) => {
+            // Update the lane title in real-time by refreshing the data
+            mutate();
+        });
 
         return () => {
             pusher.unsubscribe(`retro-${shareId}`);
@@ -239,6 +243,32 @@ export default function RetroPage() {
         setTimerFinishedDialogOpen(true);
     };
 
+    const handleLaneTitleChange = async (laneId: string, newTitle: string) => {
+        if (!retro) return;
+        
+        // Update local state immediately for responsive UI
+        setCustomLaneTitles(prev => ({ ...prev, [laneId]: newTitle }));
+        
+        // Save to database
+        try {
+            await fetch(`/api/retros/${retro.shareId}/lanes/${laneId}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title: newTitle })
+            });
+            // Refresh retro data to get updated lane titles
+            mutate();
+        } catch (error) {
+            console.error('Failed to update lane title:', error);
+            // Revert on error
+            setCustomLaneTitles(prev => {
+                const updated = { ...prev };
+                delete updated[laneId];
+                return updated;
+            });
+        }
+    };
+
     const filteredMemes = useMemo(() => {
         const lanes: Record<string, MemeEntry[]> = {};
         if (retro?.lanes) {
@@ -397,13 +427,38 @@ export default function RetroPage() {
                                 <InputBase
                                     value={customLaneTitles[lane.id] ?? lane.title}
                                     onChange={(e) => setCustomLaneTitles(prev => ({ ...prev, [lane.id]: e.target.value }))}
+                                    onBlur={(e) => {
+                                        const newTitle = e.target.value.trim();
+                                        if (newTitle && newTitle !== lane.title) {
+                                            handleLaneTitleChange(lane.id, newTitle);
+                                        } else if (!newTitle) {
+                                            // Revert to original if empty
+                                            setCustomLaneTitles(prev => {
+                                                const updated = { ...prev };
+                                                delete updated[lane.id];
+                                                return updated;
+                                            });
+                                        }
+                                    }}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                            e.currentTarget.blur();
+                                        }
+                                    }}
                                     sx={{
                                         fontWeight: 'bold',
                                         fontSize: '1rem',
                                         fontFamily: '"Roboto","Helvetica","Arial",sans-serif',
                                         flexGrow: 1,
                                         mr: 1,
-                                        color: 'text.primary'
+                                        color: 'text.primary',
+                                        cursor: 'text',
+                                        '&:hover': {
+                                            bgcolor: 'rgba(255,255,255,0.05)',
+                                            borderRadius: 1
+                                        },
+                                        px: 1,
+                                        py: 0.5
                                     }}
                                 />
                                 <Chip label={filteredMemes[lane.id]?.length || 0} size="small" sx={{ bgcolor: 'rgba(255,255,255,0.1)' }} />
