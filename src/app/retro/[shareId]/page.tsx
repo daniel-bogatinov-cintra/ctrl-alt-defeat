@@ -37,9 +37,16 @@ export default function RetroPage() {
 
     useEffect(() => {
         if (!shareId) return;
+        
+        // Only initialize Pusher if the key is available
+        const pusherKey = process.env.NEXT_PUBLIC_PUSHER_KEY;
+        if (!pusherKey) {
+            console.warn('Pusher key not configured. Real-time updates will be disabled.');
+            return;
+        }
 
-        const pusher = new Pusher(process.env.NEXT_PUBLIC_PUSHER_KEY!, {
-            cluster: process.env.NEXT_PUBLIC_PUSHER_CLUSTER!,
+        const pusher = new Pusher(pusherKey, {
+            cluster: process.env.NEXT_PUBLIC_PUSHER_CLUSTER || 'us2',
         });
 
         const channel = pusher.subscribe(`retro-${shareId}`);
@@ -49,6 +56,7 @@ export default function RetroPage() {
 
         return () => {
             pusher.unsubscribe(`retro-${shareId}`);
+            pusher.disconnect();
         };
     }, [shareId, mutate]);
 

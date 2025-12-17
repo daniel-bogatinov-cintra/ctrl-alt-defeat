@@ -45,10 +45,10 @@ export async function POST(request: Request) {
                 shareId,
                 lanes: {
                     create: [
-                        { title: 'Not Completely On Fire', order: 0 },
-                        { title: 'Here Lies Our Sanity', order: 1 },
-                        { title: 'Solutions We’ll Ignore Later', order: 2 },
-                        { title: 'You Did a Thing', order: 3 },
+                        { title: 'Causing Annoyance', order: 0 },
+                        { title: 'Made Me Happy', order: 1 },
+                        { title: 'Made me Sad', order: 2 },
+                        { title: 'I Want to Thank', order: 3 },
                         { title: 'Stuff We Pinky Swore On', order: 4, type: 'action' },
                     ]
                 }
