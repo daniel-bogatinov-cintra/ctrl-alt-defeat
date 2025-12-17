@@ -84,7 +84,5 @@ model Reaction {
   emoji         String
   createdAt     DateTime    @default(now())
 
-  @@unique([memeId, participantId, emoji]) // One emoji type per meme per person? Or just one reaction per meme? 
-                                           // User said "amount of votes". Usually 3 votes total.
-                                           // Let's assume distinct reactions per meme are allowed, but total count matters.
+  // Allow multiple votes on the same meme - only total vote limit across all memes matters
 }

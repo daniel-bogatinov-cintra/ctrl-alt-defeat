@@ -131,8 +131,14 @@ export default function RetroPage() {
             body: JSON.stringify({ reaction: emoji, participantId: myParticipant.id })
         });
 
-        if (res.status === 403) {
-            setVoteLimitDialogOpen(true);
+        // Note: When at max votes, clicking now clears votes instead of showing error
+        // Only show error dialog for other error cases
+        if (res.status === 403 && !res.ok) {
+            const errorData = await res.json().catch(() => ({}));
+            // Only show dialog if it's a true error (not the new clear-votes behavior)
+            if (errorData.error && errorData.error.includes('reached')) {
+                setVoteLimitDialogOpen(true);
+            }
         }
         mutate();
     };
@@ -527,6 +533,7 @@ export default function RetroPage() {
                                         onReact={(emoji) => handleReact(meme.id, emoji)}
                                         onDelete={() => handleDelete(meme.id)}
                                         onClick={() => setViewingMeme(meme)}
+                                        currentParticipantId={myParticipant?.id}
                                     />
                                 ))}
                             </Stack>

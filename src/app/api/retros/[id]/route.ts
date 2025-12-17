@@ -28,7 +28,8 @@ export async function GET(
                 },
                 memes: {
                     include: {
-                        participant: true
+                        participant: true,
+                        reactionsList: true
                     },
                 }
             }
@@ -38,23 +39,23 @@ export async function GET(
             return NextResponse.json({ error: 'Retro not found' }, { status: 404 });
         }
 
-        // Standard lanes that should exist
+        // Standard lanes that should exist (matching POST endpoint)
         const standardLanes = [
-            { title: 'Causing Annoyance', order: 0, type: 'meme' },
-            { title: 'Made Me Happy', order: 1, type: 'meme' },
-            { title: 'Made me Sad', order: 2, type: 'meme' },
-            { title: 'I Want to Thank', order: 3, type: 'meme' },
-            { title: 'Stuff We Pinky Swore On', order: 4, type: 'action' },
+            { title: 'Causing annoyance', order: 0, type: 'meme' },
+            { title: 'Made me happy', order: 1, type: 'meme' },
+            { title: 'Made me sad', order: 2, type: 'meme' },
+            { title: 'I want to thank', order: 3, type: 'meme' },
+            { title: 'Stuff we pinky swore on', order: 4, type: 'action' },
         ];
 
-        // Check which lanes are missing and add them
-        const existingLaneTitles = new Set(retro.lanes.map(l => l.title));
+        // Check which lanes are missing by order position (not by title, since titles can be edited)
+        const existingLaneOrders = new Set(retro.lanes.map(l => l.order));
         const missingLanes = standardLanes.filter(
-            standard => !existingLaneTitles.has(standard.title)
+            standard => !existingLaneOrders.has(standard.order)
         );
 
         if (missingLanes.length > 0) {
-            // Add missing lanes
+            // Add missing lanes only if they don't exist at that order position
             await prisma.lane.createMany({
                 data: missingLanes.map(lane => ({
                     retroId: retro.id,
@@ -80,7 +81,8 @@ export async function GET(
                     },
                     memes: {
                         include: {
-                            participant: true
+                            participant: true,
+                            reactionsList: true
                         },
                     }
                 }

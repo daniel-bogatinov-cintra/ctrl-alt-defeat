@@ -9,15 +9,24 @@ interface Props {
     onReact: (emoji: string) => void;
     onDelete: () => void;
     onClick?: () => void;
+    currentParticipantId?: string;
 }
 
-const REACTION_OPTIONS = ['👀', '😡', '😕'];
+const REACTION_OPTIONS = ['🤔'];
 
-export default function MemeCard({ meme, onReact, onDelete, onClick }: Props) {
+export default function MemeCard({ meme, onReact, onDelete, onClick, currentParticipantId }: Props) {
     let reactions: Record<string, number> = {};
     try {
         reactions = JSON.parse(meme.reactions);
     } catch (e) { }
+
+    // Check how many votes the current user has on this meme
+    const userVoteCount = currentParticipantId && (meme as any).reactionsList
+        ? (meme as any).reactionsList.filter(
+            (r: any) => r.participantId === currentParticipantId && r.emoji === '🤔'
+        ).length
+        : 0;
+    const hasUserVoted = userVoteCount > 0;
 
     return (
         <Card
@@ -122,15 +131,15 @@ export default function MemeCard({ meme, onReact, onDelete, onClick }: Props) {
                                 outline: 'none',
                                 px: 1.5, py: 0.75,
                                 borderRadius: 2,
-                                bgcolor: reactions[emoji] ? 'rgba(139, 92, 246, 0.2)' : 'rgba(255,255,255,0.05)',
-                                color: reactions[emoji] ? '#d8b4fe' : 'text.secondary',
+                                bgcolor: hasUserVoted ? 'rgba(139, 92, 246, 0.2)' : 'rgba(255,255,255,0.05)',
+                                color: hasUserVoted ? '#d8b4fe' : 'text.secondary',
                                 border: '1px solid',
-                                borderColor: reactions[emoji] ? 'primary.main' : 'rgba(255,255,255,0.1)',
+                                borderColor: hasUserVoted ? 'primary.main' : 'rgba(255,255,255,0.1)',
                                 display: 'flex', alignItems: 'center', gap: 0.5,
                                 fontSize: '0.85rem',
                                 transition: 'all 0.2s',
                                 '&:hover': {
-                                    bgcolor: reactions[emoji] ? 'rgba(139, 92, 246, 0.3)' : 'rgba(255,255,255,0.1)'
+                                    bgcolor: hasUserVoted ? 'rgba(139, 92, 246, 0.3)' : 'rgba(255,255,255,0.1)'
                                 }
                             }}
                         >
