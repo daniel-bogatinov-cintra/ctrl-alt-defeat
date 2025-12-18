@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { pusherServer } from '@/lib/pusher';
+import { triggerPusherEvent } from '@/lib/pusher';
 
 export async function POST(
     request: Request,
@@ -32,7 +32,7 @@ export async function POST(
         });
 
         // Trigger Pusher event
-        await pusherServer.trigger(`retro-${retro.shareId}`, 'retro-update', {
+        await triggerPusherEvent(`retro-${retro.shareId}`, 'retro-update', {
             type: 'participant-added',
             participant
         });

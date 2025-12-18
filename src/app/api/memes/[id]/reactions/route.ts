@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { pusherServer } from '@/lib/pusher';
+import { triggerPusherEvent } from '@/lib/pusher';
 
 export async function POST(
     request: Request,
@@ -16,14 +16,14 @@ export async function POST(
 
         const meme = await prisma.memeEntry.findUnique({
             where: { id },
-            include: { retro: true }
+            include: { retro: true, reactionsList: true }
         });
 
         if (!meme) {
             return NextResponse.json({ error: 'Meme not found' }, { status: 404 });
         }
 
-        // Check vote limit
+        // Check total votes across all memes for this user
         const totalVotes = await prisma.reaction.count({
             where: {
                 participantId,
@@ -31,31 +31,71 @@ export async function POST(
             }
         });
 
-        if (totalVotes >= meme.retro.maxVotesPerParticipant) {
-            return NextResponse.json({ error: `Vote limit of ${meme.retro.maxVotesPerParticipant} reached` }, { status: 403 });
-        }
-
-        // Always create a new reaction (allow multiple votes with same emoji)
-        await prisma.reaction.create({
-            data: {
+        // Check if user has any votes on this specific meme
+        const userVotesOnThisMeme = await prisma.reaction.findMany({
+            where: {
                 memeId: id,
                 participantId,
                 emoji: reaction
             }
         });
 
-        // Update reactions count
-        const reactionsMap = JSON.parse(meme.reactions || '{}');
-        reactionsMap[reaction] = (reactionsMap[reaction] || 0) + 1;
+        let updated;
+        let eventType: 'reaction-added' | 'reaction-removed';
 
-        const updated = await prisma.memeEntry.update({
-            where: { id },
-            data: { reactions: JSON.stringify(reactionsMap) }
-        });
+        // If user has reached max votes, clicking removes ALL their votes from this meme
+        if (totalVotes >= meme.retro.maxVotesPerParticipant) {
+            if (userVotesOnThisMeme.length > 0) {
+                // Remove all votes from this meme
+                await prisma.reaction.deleteMany({
+                    where: {
+                        memeId: id,
+                        participantId,
+                        emoji: reaction
+                    }
+                });
+
+                // Update reactions count - set to zero
+                const reactionsMap = JSON.parse(meme.reactions || '{}');
+                reactionsMap[reaction] = Math.max(0, (reactionsMap[reaction] || 0) - userVotesOnThisMeme.length);
+
+                updated = await prisma.memeEntry.update({
+                    where: { id },
+                    data: { reactions: JSON.stringify(reactionsMap) }
+                });
+
+                eventType = 'reaction-removed';
+            } else {
+                // User is at max votes but has no votes on this meme - no change
+                const reactionsMap = JSON.parse(meme.reactions || '{}');
+                updated = meme;
+                eventType = 'reaction-removed';
+            }
+        } else {
+            // User hasn't reached max votes - always add a vote (allow multiple votes on same meme)
+            await prisma.reaction.create({
+                data: {
+                    memeId: id,
+                    participantId,
+                    emoji: reaction
+                }
+            });
+
+            // Update reactions count
+            const reactionsMap = JSON.parse(meme.reactions || '{}');
+            reactionsMap[reaction] = (reactionsMap[reaction] || 0) + 1;
+
+            updated = await prisma.memeEntry.update({
+                where: { id },
+                data: { reactions: JSON.stringify(reactionsMap) }
+            });
+
+            eventType = 'reaction-added';
+        }
 
         // Trigger Pusher event
-        await pusherServer.trigger(`retro-${meme.retro.shareId}`, 'retro-update', {
-            type: 'reaction-added',
+        await triggerPusherEvent(`retro-${meme.retro.shareId}`, 'retro-update', {
+            type: eventType,
             memeId: id,
             reaction
         });

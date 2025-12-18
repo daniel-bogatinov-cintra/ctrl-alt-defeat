@@ -37,18 +37,49 @@ export default function RetroPage() {
 
     useEffect(() => {
         if (!shareId) return;
+        
+        // Only initialize Pusher if the key is available
+        const pusherKey = process.env.NEXT_PUBLIC_PUSHER_KEY;
+        if (!pusherKey) {
+            console.warn('Pusher key not configured. Real-time updates will be disabled.');
+            return;
+        }
 
-        const pusher = new Pusher(process.env.NEXT_PUBLIC_PUSHER_KEY!, {
-            cluster: process.env.NEXT_PUBLIC_PUSHER_CLUSTER!,
+        const pusher = new Pusher(pusherKey, {
+            cluster: process.env.NEXT_PUBLIC_PUSHER_CLUSTER || 'us2',
         });
 
         const channel = pusher.subscribe(`retro-${shareId}`);
         channel.bind('retro-update', () => {
             mutate();
         });
+        channel.bind('lane-updated', (data: { laneId: string; title: string }) => {
+            // Update the lane title in real-time by refreshing the data
+            mutate();
+        });
+        channel.bind('feedback-phase-started', () => {
+            // Feedback phase started - show outrageometer dialog to all users
+            mutate();
+            setEndRetroDialogOpen(true);
+        });
+        channel.bind('feedback-submitted', (data: { submittedCount: number; totalCount: number }) => {
+            // Update feedback progress
+            mutate();
+        });
+        channel.bind('retro-ended', (data: { allFeedbackSubmitted?: boolean }) => {
+            // Retro was fully ended after all feedback submitted - refresh data
+            mutate();
+            // Keep dialog open if all feedback submitted so users can export PDF
+            if (data?.allFeedbackSubmitted) {
+                // Dialog will show PDF export button
+            } else {
+                setEndRetroDialogOpen(false);
+            }
+        });
 
         return () => {
             pusher.unsubscribe(`retro-${shareId}`);
+            pusher.disconnect();
         };
     }, [shareId, mutate]);
 
@@ -64,12 +95,20 @@ export default function RetroPage() {
     const [timerFinishedDialogOpen, setTimerFinishedDialogOpen] = useState(false);
     const [currentLaneId, setCurrentLaneId] = useState<string>('');
     const [showShareToast, setShowShareToast] = useState(false);
+    const [showRetroEndedToast, setShowRetroEndedToast] = useState(false);
     const [customLaneTitles, setCustomLaneTitles] = useState<Record<string, string>>({});
     const [viewingMeme, setViewingMeme] = useState<MemeEntry | null>(null);
     const [endRetroDialogOpen, setEndRetroDialogOpen] = useState(false);
     const [outrageScore, setOutrageScore] = useState(1);
     const [focusModeOpen, setFocusModeOpen] = useState(false);
     const [focusMemeIndex, setFocusMemeIndex] = useState(0);
+
+    // Auto-open feedback dialog if retro is in feedback phase
+    useEffect(() => {
+        if (retro?.status === 'feedback' && !endRetroDialogOpen) {
+            setEndRetroDialogOpen(true);
+        }
+    }, [retro?.status, endRetroDialogOpen]);
 
     const storedParticipant = retro && participantsMap[retro.id];
     // Re-find from server to get _count
@@ -119,8 +158,14 @@ export default function RetroPage() {
             body: JSON.stringify({ reaction: emoji, participantId: myParticipant.id })
         });
 
-        if (res.status === 403) {
-            setVoteLimitDialogOpen(true);
+        // Note: When at max votes, clicking now clears votes instead of showing error
+        // Only show error dialog for other error cases
+        if (res.status === 403 && !res.ok) {
+            const errorData = await res.json().catch(() => ({}));
+            // Only show dialog if it's a true error (not the new clear-votes behavior)
+            if (errorData.error && errorData.error.includes('reached')) {
+                setVoteLimitDialogOpen(true);
+            }
         }
         mutate();
     };
@@ -231,15 +276,43 @@ export default function RetroPage() {
         setTimerFinishedDialogOpen(true);
     };
 
+    const handleLaneTitleChange = async (laneId: string, newTitle: string) => {
+        if (!retro) return;
+        
+        // Update local state immediately for responsive UI
+        setCustomLaneTitles(prev => ({ ...prev, [laneId]: newTitle }));
+        
+        // Save to database
+        try {
+            await fetch(`/api/retros/${retro.shareId}/lanes/${laneId}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title: newTitle })
+            });
+            // Refresh retro data to get updated lane titles
+            mutate();
+        } catch (error) {
+            console.error('Failed to update lane title:', error);
+            // Revert on error
+            setCustomLaneTitles(prev => {
+                const updated = { ...prev };
+                delete updated[laneId];
+                return updated;
+            });
+        }
+    };
+
     const filteredMemes = useMemo(() => {
         const lanes: Record<string, MemeEntry[]> = {};
-        if (retro?.lanes) {
+        if (retro?.lanes && Array.isArray(retro.lanes) && retro.lanes.length > 0) {
             retro.lanes.forEach((l: Lane) => lanes[l.id] = []);
-            retro.memes.forEach((m: MemeEntry) => {
-                if (m.laneId && lanes[m.laneId]) {
-                    lanes[m.laneId].push(m);
-                }
-            });
+            if (retro.memes) {
+                retro.memes.forEach((m: MemeEntry) => {
+                    if (m.laneId && lanes[m.laneId]) {
+                        lanes[m.laneId].push(m);
+                    }
+                });
+            }
         }
         return lanes;
     }, [retro]);
@@ -258,6 +331,43 @@ export default function RetroPage() {
 
     if (error) return <Box p={4}><Typography color="error">Failed to load retro.</Typography></Box>;
     if (!retro) return <Box p={4} textAlign="center"><Typography>Loading the vibes...</Typography></Box>;
+    
+    // Check if retro has been ended (only show simple message for old retros without feedback)
+    const hasFeedbacks = retro.feedbacks && retro.feedbacks.length > 0;
+    if (retro.status === 'ended' && !hasFeedbacks) {
+        return (
+            <Box sx={{ height: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', bgcolor: 'background.default', p: 4 }}>
+                <Typography variant="h4" gutterBottom fontWeight="bold">
+                    This retro has ended
+                </Typography>
+                <Typography variant="body1" color="text.secondary" sx={{ mb: 4, textAlign: 'center' }}>
+                    The facilitator has ended this retrospective session.
+                </Typography>
+                <Button
+                    variant="contained"
+                    onClick={() => router.push('/')}
+                    sx={{ borderRadius: 2, px: 4 }}
+                >
+                    Return to Home
+                </Button>
+            </Box>
+        );
+    }
+
+    // Check if user has submitted feedback
+    const hasSubmittedFeedback = myParticipant && retro.feedbacks?.some((f: any) => f.participantId === myParticipant.id);
+    const feedbackSubmittedCount = retro.feedbacks?.length || 0;
+    const totalParticipants = retro.participants?.length || 0;
+    const allFeedbackSubmitted = feedbackSubmittedCount > 0 && feedbackSubmittedCount >= totalParticipants;
+    const isRetroEndedWithFeedback = retro.status === 'ended' && allFeedbackSubmitted;
+
+    // Handle "Create new" - clear session and redirect
+    const handleCreateNew = () => {
+        // Clear participant data from localStorage
+        setParticipantsMap({});
+        // Redirect to home
+        router.push('/');
+    };
 
     return (
         <Box sx={{ height: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
@@ -353,13 +463,82 @@ export default function RetroPage() {
                         variant="contained"
                         color="error"
                         size="small"
-                        onClick={() => setEndRetroDialogOpen(true)}
+                        onClick={async () => {
+                            if (!retro) return;
+                            // Start feedback phase - this will broadcast to all users
+                            try {
+                                await fetch(`/api/retros/${retro.shareId}/end`, {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' }
+                                });
+                                mutate();
+                            } catch (error) {
+                                console.error('Failed to start feedback phase:', error);
+                            }
+                        }}
+                        disabled={retro?.status === 'feedback' || retro?.status === 'ended'}
                         sx={{ borderRadius: 6 }}
                     >
-                        End Retro
+                        {retro?.status === 'feedback' ? 'Feedback Phase Active' : 'End Retro'}
                     </Button>
                 </Toolbar>
             </AppBar>
+
+            {/* Retro Ended Banner - Show when retro is ended and all feedback submitted */}
+            {isRetroEndedWithFeedback && (
+                <Box sx={{
+                    bgcolor: 'success.dark',
+                    color: 'white',
+                    p: 2,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 2,
+                    borderBottom: '1px solid rgba(255,255,255,0.1)'
+                }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <Typography variant="h6" sx={{ fontWeight: 'bold' }}>
+                            🎉 Retro Complete!
+                        </Typography>
+                        <Typography variant="body2" sx={{ opacity: 0.9 }}>
+                            All feedback has been collected. Export your board before creating a new retro.
+                        </Typography>
+                    </Box>
+                    <Stack direction="row" spacing={2}>
+                        <Button
+                            variant="contained"
+                            startIcon={<DownloadIcon />}
+                            onClick={handleExportPDF}
+                            sx={{
+                                bgcolor: 'white',
+                                color: 'success.dark',
+                                fontWeight: 'bold',
+                                '&:hover': {
+                                    bgcolor: 'rgba(255,255,255,0.9)'
+                                }
+                            }}
+                        >
+                            Export PDF
+                        </Button>
+                        <Button
+                            variant="outlined"
+                            onClick={handleCreateNew}
+                            sx={{
+                                borderColor: 'white',
+                                color: 'white',
+                                fontWeight: 'bold',
+                                '&:hover': {
+                                    borderColor: 'rgba(255,255,255,0.8)',
+                                    bgcolor: 'rgba(255,255,255,0.1)'
+                                }
+                            }}
+                        >
+                            Create New
+                        </Button>
+                    </Stack>
+                </Box>
+            )}
 
             {/* Board */}
             <Box data-board-container sx={{ flexGrow: 1, overflowX: 'auto', overflowY: 'hidden', p: 3 }}>
@@ -389,13 +568,38 @@ export default function RetroPage() {
                                 <InputBase
                                     value={customLaneTitles[lane.id] ?? lane.title}
                                     onChange={(e) => setCustomLaneTitles(prev => ({ ...prev, [lane.id]: e.target.value }))}
+                                    onBlur={(e) => {
+                                        const newTitle = e.target.value.trim();
+                                        if (newTitle && newTitle !== lane.title) {
+                                            handleLaneTitleChange(lane.id, newTitle);
+                                        } else if (!newTitle) {
+                                            // Revert to original if empty
+                                            setCustomLaneTitles(prev => {
+                                                const updated = { ...prev };
+                                                delete updated[lane.id];
+                                                return updated;
+                                            });
+                                        }
+                                    }}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                            e.currentTarget.blur();
+                                        }
+                                    }}
                                     sx={{
                                         fontWeight: 'bold',
                                         fontSize: '1rem',
                                         fontFamily: '"Roboto","Helvetica","Arial",sans-serif',
                                         flexGrow: 1,
                                         mr: 1,
-                                        color: 'text.primary'
+                                        color: 'text.primary',
+                                        cursor: 'text',
+                                        '&:hover': {
+                                            bgcolor: 'rgba(255,255,255,0.05)',
+                                            borderRadius: 1
+                                        },
+                                        px: 1,
+                                        py: 0.5
                                     }}
                                 />
                                 <Chip label={filteredMemes[lane.id]?.length || 0} size="small" sx={{ bgcolor: 'rgba(255,255,255,0.1)' }} />
@@ -464,6 +668,7 @@ export default function RetroPage() {
                                         onReact={(emoji) => handleReact(meme.id, emoji)}
                                         onDelete={() => handleDelete(meme.id)}
                                         onClick={() => setViewingMeme(meme)}
+                                        currentParticipantId={myParticipant?.id}
                                     />
                                 ))}
                             </Stack>
@@ -493,6 +698,25 @@ export default function RetroPage() {
                 lanes={retro.lanes || []}
                 defaultLaneId={currentLaneId}
             />
+
+            <Snackbar
+                open={showRetroEndedToast}
+                autoHideDuration={3000}
+                onClose={() => setShowRetroEndedToast(false)}
+                anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+            >
+                <Box sx={{
+                    bgcolor: 'error.main',
+                    color: 'white',
+                    px: 3,
+                    py: 2,
+                    borderRadius: 2,
+                    fontWeight: 'bold',
+                    textAlign: 'center'
+                }}>
+                    This retro has been ended by the facilitator. Redirecting...
+                </Box>
+            </Snackbar>
 
             <Snackbar
                 open={showShareToast}
@@ -871,7 +1095,15 @@ export default function RetroPage() {
 
             <Dialog
                 open={endRetroDialogOpen}
-                onClose={() => setEndRetroDialogOpen(false)}
+                onClose={() => {
+                    // Allow closing if:
+                    // 1. Retro is not in feedback phase
+                    // 2. User has submitted feedback (they can close to see the board)
+                    // 3. All feedback is submitted (retro is ended)
+                    if (retro?.status !== 'feedback' || hasSubmittedFeedback || allFeedbackSubmitted) {
+                        setEndRetroDialogOpen(false);
+                    }
+                }}
                 maxWidth="md"
                 fullWidth
                 PaperProps={{
@@ -894,97 +1126,230 @@ export default function RetroPage() {
                     🔥 The Outrageometer 🔥
                 </DialogTitle>
                 <DialogContent sx={{ pt: 3 }}>
-                    <DialogContentText color="text.secondary" sx={{ mb: 3, textAlign: 'center', fontSize: '1rem' }}>
-                        Rate your retro experience on the Fire Level Scale
-                    </DialogContentText>
+                    {!hasSubmittedFeedback && retro?.status === 'feedback' ? (
+                        <>
+                            <DialogContentText color="text.secondary" sx={{ mb: 3, textAlign: 'center', fontSize: '1rem' }}>
+                                Rate your retro experience on the Fire Level Scale
+                            </DialogContentText>
 
-                    <Box sx={{ px: 2 }}>
-                        <Slider
-                            value={outrageScore}
-                            onChange={(_, value) => setOutrageScore(value as number)}
-                            min={1}
-                            max={3}
-                            step={1}
-                            marks={[
-                                { value: 1, label: '😌' },
-                                { value: 2, label: '😐' },
-                                { value: 3, label: '😡' }
-                            ]}
-                            sx={{
-                                '& .MuiSlider-thumb': {
-                                    width: 24,
-                                    height: 24,
-                                    bgcolor: 'error.main',
-                                    '&:hover': {
-                                        boxShadow: '0 0 0 8px rgba(244, 67, 54, 0.16)'
-                                    }
-                                },
-                                '& .MuiSlider-track': {
-                                    bgcolor: 'error.main',
-                                    border: 'none'
-                                },
-                                '& .MuiSlider-rail': {
-                                    bgcolor: 'rgba(255,255,255,0.1)'
-                                },
-                                '& .MuiSlider-mark': {
-                                    bgcolor: 'error.main',
-                                    width: 3,
-                                    height: 3
-                                },
-                                '& .MuiSlider-markLabel': {
-                                    fontSize: '1.5rem',
-                                    top: 35
-                                }
-                            }}
-                        />
-                    </Box>
+                            <Box sx={{ px: 2 }}>
+                                <Slider
+                                    value={outrageScore}
+                                    onChange={(_, value) => setOutrageScore(value as number)}
+                                    min={1}
+                                    max={3}
+                                    step={1}
+                                    marks={[
+                                        { value: 1, label: '😌' },
+                                        { value: 2, label: '😐' },
+                                        { value: 3, label: '😡' }
+                                    ]}
+                                    sx={{
+                                        '& .MuiSlider-thumb': {
+                                            width: 24,
+                                            height: 24,
+                                            bgcolor: 'error.main',
+                                            '&:hover': {
+                                                boxShadow: '0 0 0 8px rgba(244, 67, 54, 0.16)'
+                                            }
+                                        },
+                                        '& .MuiSlider-track': {
+                                            bgcolor: 'error.main',
+                                            border: 'none'
+                                        },
+                                        '& .MuiSlider-rail': {
+                                            bgcolor: 'rgba(255,255,255,0.1)'
+                                        },
+                                        '& .MuiSlider-mark': {
+                                            bgcolor: 'error.main',
+                                            width: 3,
+                                            height: 3
+                                        },
+                                        '& .MuiSlider-markLabel': {
+                                            fontSize: '1.5rem',
+                                            top: 35
+                                        }
+                                    }}
+                                />
+                            </Box>
 
-                    <Box sx={{
-                        mt: 5,
-                        p: 3,
-                        bgcolor: 'rgba(244, 67, 54, 0.1)',
-                        borderRadius: 2,
-                        border: '1px solid rgba(244, 67, 54, 0.3)'
-                    }}>
-                        <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 1, color: 'error.main' }}>
-                            {outrageScore === 1 && 'Low: Mildly Annoyed'}
-                            {outrageScore === 2 && 'Mid: Spicy Frustrated'}
-                            {outrageScore === 3 && 'High: Full Blazing Outrage'}
-                        </Typography>
-                        <Typography variant="body1" sx={{ fontStyle: 'italic', color: 'text.secondary' }}>
-                            {outrageScore === 1 && '"Yeah it was dumb, but I\'ll live."'}
-                            {outrageScore === 2 && '"I have feedback. And none of it is polite."'}
-                            {outrageScore === 3 && '"This retro is now evidence for a future court case."'}
-                        </Typography>
-                    </Box>
+                            <Box sx={{
+                                mt: 5,
+                                p: 3,
+                                bgcolor: 'rgba(244, 67, 54, 0.1)',
+                                borderRadius: 2,
+                                border: '1px solid rgba(244, 67, 54, 0.3)'
+                            }}>
+                                <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 1, color: 'error.main' }}>
+                                    {outrageScore === 1 && 'Low: Mildly Annoyed'}
+                                    {outrageScore === 2 && 'Mid: Spicy Frustrated'}
+                                    {outrageScore === 3 && 'High: Full Blazing Outrage'}
+                                </Typography>
+                                <Typography variant="body1" sx={{ fontStyle: 'italic', color: 'text.secondary' }}>
+                                    {outrageScore === 1 && '"Yeah it was dumb, but I\'ll live."'}
+                                    {outrageScore === 2 && '"I have feedback. And none of it is polite."'}
+                                    {outrageScore === 3 && '"This retro is now evidence for a future court case."'}
+                                </Typography>
+                            </Box>
+                        </>
+                    ) : hasSubmittedFeedback && !allFeedbackSubmitted ? (
+                        <Box sx={{ textAlign: 'center', py: 4 }}>
+                            <Typography variant="h6" sx={{ mb: 2, fontWeight: 'bold' }}>
+                                Waiting for others...
+                            </Typography>
+                            <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
+                                You've submitted your feedback. Waiting for all participants to complete the outrageometer.
+                            </Typography>
+                            <Typography variant="body2" color="text.secondary">
+                                {feedbackSubmittedCount} of {totalParticipants} participants have submitted
+                            </Typography>
+                        </Box>
+                    ) : allFeedbackSubmitted ? (
+                        <Box sx={{ textAlign: 'center', py: 4 }}>
+                            <Typography variant="h6" sx={{ mb: 2, fontWeight: 'bold', color: 'success.main' }}>
+                                All feedback submitted! 🎉
+                            </Typography>
+                            <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
+                                The retro is now complete. You can download the PDF export below.
+                            </Typography>
+                        </Box>
+                    ) : (
+                        <>
+                            <DialogContentText color="text.secondary" sx={{ mb: 3, textAlign: 'center', fontSize: '1rem' }}>
+                                Rate your retro experience on the Fire Level Scale
+                            </DialogContentText>
+
+                            <Box sx={{ px: 2 }}>
+                                <Slider
+                                    value={outrageScore}
+                                    onChange={(_, value) => setOutrageScore(value as number)}
+                                    min={1}
+                                    max={3}
+                                    step={1}
+                                    marks={[
+                                        { value: 1, label: '😌' },
+                                        { value: 2, label: '😐' },
+                                        { value: 3, label: '😡' }
+                                    ]}
+                                    sx={{
+                                        '& .MuiSlider-thumb': {
+                                            width: 24,
+                                            height: 24,
+                                            bgcolor: 'error.main',
+                                            '&:hover': {
+                                                boxShadow: '0 0 0 8px rgba(244, 67, 54, 0.16)'
+                                            }
+                                        },
+                                        '& .MuiSlider-track': {
+                                            bgcolor: 'error.main',
+                                            border: 'none'
+                                        },
+                                        '& .MuiSlider-rail': {
+                                            bgcolor: 'rgba(255,255,255,0.1)'
+                                        },
+                                        '& .MuiSlider-mark': {
+                                            bgcolor: 'error.main',
+                                            width: 3,
+                                            height: 3
+                                        },
+                                        '& .MuiSlider-markLabel': {
+                                            fontSize: '1.5rem',
+                                            top: 35
+                                        }
+                                    }}
+                                />
+                            </Box>
+
+                            <Box sx={{
+                                mt: 5,
+                                p: 3,
+                                bgcolor: 'rgba(244, 67, 54, 0.1)',
+                                borderRadius: 2,
+                                border: '1px solid rgba(244, 67, 54, 0.3)'
+                            }}>
+                                <Typography variant="h6" sx={{ fontWeight: 'bold', mb: 1, color: 'error.main' }}>
+                                    {outrageScore === 1 && 'Low: Mildly Annoyed'}
+                                    {outrageScore === 2 && 'Mid: Spicy Frustrated'}
+                                    {outrageScore === 3 && 'High: Full Blazing Outrage'}
+                                </Typography>
+                                <Typography variant="body1" sx={{ fontStyle: 'italic', color: 'text.secondary' }}>
+                                    {outrageScore === 1 && '"Yeah it was dumb, but I\'ll live."'}
+                                    {outrageScore === 2 && '"I have feedback. And none of it is polite."'}
+                                    {outrageScore === 3 && '"This retro is now evidence for a future court case."'}
+                                </Typography>
+                            </Box>
+                        </>
+                    )}
                 </DialogContent>
                 <DialogActions sx={{ p: 3, pt: 2 }}>
-                    <Button
-                        onClick={() => setEndRetroDialogOpen(false)}
-                        color="inherit"
-                        sx={{ fontWeight: 'bold' }}
-                    >
-                        Cancel
-                    </Button>
-                    <Button
-                        onClick={async () => {
-                            console.log('Retro ended with outrage score:', outrageScore);
-                            setEndRetroDialogOpen(false);
-
-                            // Export PDF
-                            await handleExportPDF();
-
-                            // Small delay to ensure PDF download starts
-                            setTimeout(() => {
-                                router.push('/');
-                            }, 500);
-                        }}
-                        variant="contained"
-                        color="error"
-                        sx={{ borderRadius: 2, fontWeight: 'bold', px: 3 }}
-                    >
-                        End Retro
-                    </Button>
+                    {!hasSubmittedFeedback && retro?.status === 'feedback' ? (
+                        <>
+                            <Button
+                                onClick={() => setEndRetroDialogOpen(false)}
+                                color="inherit"
+                                sx={{ fontWeight: 'bold' }}
+                                disabled
+                            >
+                                Cancel
+                            </Button>
+                            <Button
+                                onClick={async () => {
+                                    if (!retro || !myParticipant) return;
+                                    
+                                    try {
+                                        await fetch(`/api/retros/${retro.shareId}/feedback`, {
+                                            method: 'POST',
+                                            headers: { 'Content-Type': 'application/json' },
+                                            body: JSON.stringify({
+                                                participantId: myParticipant.id,
+                                                outrageScore
+                                            })
+                                        });
+                                        mutate();
+                                    } catch (error) {
+                                        console.error('Failed to submit feedback:', error);
+                                    }
+                                }}
+                                variant="contained"
+                                color="error"
+                                sx={{ borderRadius: 2, fontWeight: 'bold', px: 3 }}
+                            >
+                                Submit Feedback
+                            </Button>
+                        </>
+                    ) : allFeedbackSubmitted ? (
+                        <>
+                            <Button
+                                onClick={async () => {
+                                    // Export PDF
+                                    await handleExportPDF();
+                                }}
+                                variant="contained"
+                                color="primary"
+                                startIcon={<DownloadIcon />}
+                                sx={{ borderRadius: 2, fontWeight: 'bold', px: 3 }}
+                            >
+                                Export PDF
+                            </Button>
+                            <Button
+                                onClick={handleCreateNew}
+                                variant="outlined"
+                                color="primary"
+                                sx={{ borderRadius: 2, fontWeight: 'bold', px: 3 }}
+                            >
+                                Create New
+                            </Button>
+                        </>
+                    ) : (
+                        <Button
+                            onClick={() => setEndRetroDialogOpen(false)}
+                            color="inherit"
+                            sx={{ fontWeight: 'bold' }}
+                            disabled
+                        >
+                            Waiting...
+                        </Button>
+                    )}
                 </DialogActions>
             </Dialog>
 

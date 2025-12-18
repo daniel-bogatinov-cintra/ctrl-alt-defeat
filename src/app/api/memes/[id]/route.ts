@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { pusherServer } from '@/lib/pusher';
+import { triggerPusherEvent } from '@/lib/pusher';
 
 export async function DELETE(
     request: Request,
@@ -23,7 +23,7 @@ export async function DELETE(
         });
 
         // Trigger Pusher event
-        await pusherServer.trigger(`retro-${meme.retro.shareId}`, 'retro-update', {
+        await triggerPusherEvent(`retro-${meme.retro.shareId}`, 'retro-update', {
             type: 'meme-deleted',
             memeId: id
         });
